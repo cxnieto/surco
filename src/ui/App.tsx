@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { App as State, readLyrics, type View } from '../app'
+import { fromFound, App as State, readLyrics, type View } from '../app'
 import { bands } from '../audio/player'
-import { trending } from '../sources'
+import { OURS, trending, VERSION } from '../sources'
 import { clock, switchLanguage, t } from '../text'
 import { Button, Cover, Dialog, drawGroove, heat, Icon } from './bits'
 import { MapView } from './Map'
@@ -83,11 +83,11 @@ function Welcome({ add }: { add: React.ReactNode }) {
     try {
       const lists = await Promise.all(['Ambient', 'Lo-Fi', 'Rock', 'Electronic', 'Hip-Hop/Rap'].map(g => trending(g).catch(() => [])))
       const seen = new Set<string>()
-      await app.save(lists.flatMap(l => l.filter(f => f.seconds < 420 && !seen.has(f.id) && seen.add(f.id)).slice(0, 4)))
+      await app.save(lists.flatMap(l => l.filter(f => f.seconds < 420 && !VERSION.test(f.title) && !seen.has(f.id) && seen.add(f.id)).slice(0, 4)))
     } catch (e) { app.say(t.offline((e as Error).message), true) }
     setBusy(false)
   }
-  return <><canvas className="record" ref={disc} aria-hidden="true" /><section className="welcome"><div><h1>{t.tagline}</h1><p>{t.lead}</p>{add}<p className="small">{t.orDrop}</p><button type="button" className="main" disabled={busy} onClick={() => void starter()}><Icon name="play" />{busy ? t.searching : t.starter}</button><p className="small">{t.starterNote}</p></div></section></>
+  return <><canvas className="record" ref={disc} aria-hidden="true" /><section className="welcome"><div><h1>{t.tagline}</h1><p>{t.lead}</p>{add}<p className="small">{t.orDrop}</p><button type="button" className="main" disabled={busy} onClick={() => void starter()}><Icon name="play" />{busy ? t.searching : t.starter}</button><p className="small">{t.starterNote}</p><button type="button" className="soft" onClick={() => { void app.save(OURS); void app.play(OURS.map(fromFound)) }}>{t.playOurs}</button></div></section></>
 }
 
 function Ask() {

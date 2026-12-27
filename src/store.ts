@@ -1,7 +1,7 @@
 import type { Sound } from './audio/features'
 import type { Spot } from './audio/map'
 
-export type Source = { kind: 'file'; handle?: FileSystemFileHandle } | { kind: 'link'; url: string; page: string; site: 'Audius' | 'Internet Archive'; license?: string }
+export type Source = { kind: 'file'; handle?: FileSystemFileHandle } | { kind: 'link'; url: string; page: string; site: 'Audius' | 'Jamendo' | 'Internet Archive' | 'Surco'; license?: string }
 export interface Song {
   id: string
   title: string

@@ -110,7 +110,16 @@ export function ExploreView({ app }: { app: App }) {
   const [genre, setGenre] = useState('')
   const [album, setAlbum] = useState<net.Album | null>(null)
   const q = app.search.trim()
-  const songs = useAsked(() => (q ? net.searchSongs(q) : net.trending(genre)), [q, genre])
+  const [originals, setOriginals] = useState(() => { try { return localStorage.getItem('originals') !== '0' } catch { return true } })
+  const [more, setMore] = useState<{ list: net.Found[]; page: number; busy: boolean; end: boolean }>({ list: [], page: 0, busy: false, end: false })
+  const songs = useAsked(() => { setMore({ list: [], page: 0, busy: false, end: false }); return net.songs(q, genre, 0, originals) }, [q, genre, originals])
+  const found = [...(songs.data ?? []), ...more.list.filter(s => !songs.data?.some(x => x.id === s.id))]
+  const next = async () => {
+    setMore(m => ({ ...m, busy: true }))
+    const list = await net.songs(q, genre, more.page + 1, originals).catch(() => [])
+    setMore(m => ({ list: [...m.list, ...list.filter(s => !m.list.some(x => x.id === s.id))], page: m.page + 1, busy: false, end: !list.length }))
+  }
+  const filter = () => { setOriginals(!originals); try { localStorage.setItem('originals', originals ? '0' : '1') } catch { /* private window */ } }
   const albums = useAsked(() => net.searchAlbums(q || genre.replace(/\/.*/, '')), [q, genre])
   const inside = useAsked(() => (album ? net.albumSongs(album) : Promise.resolve([])), [album])
   if (album) return (
@@ -122,7 +131,9 @@ export function ExploreView({ app }: { app: App }) {
     <section className="page"><header><h1>{t.views.explore}</h1><p>{t.exploreLead}</p></header>
       <div className="bar"><label className="field"><Icon name="search" /><input type="search" placeholder={t.exploreSearch} aria-label={t.exploreSearch} value={app.search} onChange={e => { app.search = e.target.value; app.tell() }} /></label></div>
       {!q && <div className="chips">{['', ...t.genres].map(g => <button key={g} type="button" aria-pressed={genre === g} onClick={() => setGenre(g)}>{g || t.popular}</button>)}</div>}
-      <div className="split"><div><h2>{t.songsFound}</h2>{songs.data?.length ? <Finds app={app} list={songs.data} /> : <Status s={songs} />}</div>
+      {!q && !genre && <div className="ours"><header><div><h2>{t.oursTitle}</h2><p>{t.oursLead}</p></div><button type="button" className="main" onClick={() => void app.play(net.OURS.map(fromFound))}><Icon name="play" />{t.playAll}</button><button type="button" className="soft" onClick={() => void app.save(net.OURS)}>{t.saveAll}</button></header>
+        <div className="shelf">{net.OURS.map((s, i) => <button key={s.id} type="button" className="card" aria-label={`${t.play}: ${s.title}`} onClick={() => void app.play(net.OURS.map(fromFound), i)}><Cover image={s.cover} name={s.title} size={132} /><b>{s.title}</b><span>{s.genre}</span></button>)}</div></div>}
+      <div className="split"><div><h2>{t.songsFound}</h2><label className="only"><input type="checkbox" checked={originals} onChange={filter} />{t.onlyOriginals}</label>{found.length ? <><Finds app={app} list={found} />{more.end ? <p className="small">{t.noMore}</p> : <button type="button" className="soft more" disabled={more.busy} onClick={() => void next()}>{more.busy ? t.searching : t.moreSongs}</button>}</> : <Status s={songs} />}</div>
         <div><h2>{t.albumsFound}</h2>{albums.data?.length ? <div className="cards small">{albums.data.map(a => <button key={a.id} type="button" className="card" onClick={() => setAlbum(a)}><Cover image={a.cover} name={a.title} size={132} /><b>{a.title}</b><span>{a.artist}</span></button>)}</div> : <Status s={albums} />}</div></div>
     </section>
   )

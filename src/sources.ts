@@ -22,8 +22,43 @@ const audius = (list: any[]): Found[] => (list ?? []).filter(t => t.is_streamabl
   source: { kind: 'link', site: 'Audius', url: `${AUDIUS}/${encodeURIComponent(t.id)}/stream?app_name=${NAME}`, page: `https://audius.co${text(t.permalink)}`, license: text(t.license) || undefined }
 }))
 
-export const searchSongs = async (q: string) => audius((await json(`${AUDIUS}/search?query=${encodeURIComponent(q)}&app_name=${NAME}`)).data)
-export const trending = async (genre = '') => audius((await json(`${AUDIUS}/trending?limit=40${genre ? `&genre=${encodeURIComponent(genre)}` : ''}&app_name=${NAME}`)).data)
+export const trending = async (genre = '', page = 0) => audius((await json(`${AUDIUS}/trending?limit=40&offset=${page * 40}${genre ? `&genre=${encodeURIComponent(genre)}` : ''}&app_name=${NAME}`)).data)
+const searchAudius = async (q: string, page: number) => audius((await json(`${AUDIUS}/search?query=${encodeURIComponent(q)}&limit=40&offset=${page * 40}&app_name=${NAME}`)).data)
+
+/** Openverse opens the catalog of Jamendo, where artists publish their own songs under Creative Commons. Without a key it gives 20 at a time. */
+async function jamendo(q: string, page: number): Promise<Found[]> {
+  if (page > 11) return []
+  const j = await json(`https://api.openverse.org/v1/audio/?q=${encodeURIComponent(q)}&source=jamendo&category=music&page_size=20&page=${page + 1}`)
+  return (j.results as any[]).filter(r => r.duration > 45_000 && r.duration < 900_000 && safe(r.url)).map(r => {
+    const artist = text(r.creator), whole = text(r.title)
+    return {
+      id: `jamendo:${r.id}`, title: whole.toLowerCase().startsWith(`${artist.toLowerCase()} - `) ? whole.slice(artist.length + 3) : whole, artist, album: text(r.audio_set?.title), genre: text(r.genres), seconds: r.duration / 1000, cover: safe(r.audio_set?.url ?? r.thumbnail) || undefined,
+      source: { kind: 'link', site: 'Jamendo', url: safe(r.url), page: safe(r.foreign_landing_url), license: safe(r.license_url) || undefined }
+    } as Found
+  })
+}
+
+/** Words that say that a song is a version of somebody else's. */
+export const VERSION = /\b(cover|remix|rmx|bootleg|karaoke|mash-?up|flip|nightcore|sped[ -]?up|slowed|tribute|type beat|remake|versi[oó]n de)\b/i
+
+/** Songs of every place that has them, one of each in turn. It only fails when all of them do. */
+export async function songs(q: string, genre: string, page: number, originals: boolean): Promise<Found[]> {
+  const asked = q || genre.replace(/\/.*/, '')
+  const lists = await Promise.allSettled([q ? searchAudius(q, page) : trending(genre, page), ...(asked ? [jamendo(asked, page)] : [])])
+  const good = lists.flatMap(l => (l.status === 'fulfilled' ? [l.value.filter(s => !originals || !VERSION.test(s.title))] : []))
+  if (!good.length) throw (lists[0] as PromiseRejectedResult).reason
+  const seen = new Set<string>()
+  return Array.from({ length: Math.max(...good.map(l => l.length)) }, (_, i) => good.flatMap(l => l[i] ?? [])).flat().filter(s => { const key = `${s.title}|${s.artist}`.toLowerCase(); return !seen.has(key) && seen.add(key) })
+}
+
+/** Written for this player and kept with it, so they play even when the other places do not answer. */
+export const OURS: Found[] = ([
+  ['aguacero', 'Aguacero en el zinc', 'Lo-Fi', 90], ['casco', 'Balcones del Casco', 'Bolero', 87], ['tranque', 'Hora pico', 'Dembow', 94], ['cumbia', 'Patio con bombillos', 'Cumbia', 92], ['esclusas', 'Sube el agua', 'Ambient', 100], ['corredor', 'Corredor de noche', 'Synthwave', 96],
+  ['azotea', 'Azotea', 'House', 98], ['colibri', 'Colibrí', 'Drum & Bass', 93], ['cafe', 'Café de Boquete', 'Jazz', 67], ['monedas', 'Bolsillo lleno', 'Chiptune', 81], ['cerro', 'Hasta la bandera', 'Post-rock', 107], ['madrugada', 'Madrugada', 'Piano', 91]
+] as const).map(([id, title, genre, seconds], i) => ({
+  id: `surco:${id}`, title, artist: 'Surco', album: 'Surco, lado A', genre, year: 2026, track: i + 1, seconds, cover: `originals/${id}.svg`,
+  source: { kind: 'link', site: 'Surco', url: `originals/${id}.mp3`, page: 'https://github.com/cxnieto/surco/blob/main/tools/compose.py', license: 'https://creativecommons.org/publicdomain/zero/1.0/' }
+}))
 
 export interface Album { id: string; title: string; artist: string; year: string; cover: string }
 /** The net labels of the Internet Archive publish whole albums with free licenses. */
