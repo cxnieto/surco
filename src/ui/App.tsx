@@ -87,7 +87,7 @@ function Welcome({ add }: { add: React.ReactNode }) {
     } catch (e) { app.say(t.offline((e as Error).message), true) }
     setBusy(false)
   }
-  return <section className="welcome"><div><h1>{t.tagline}</h1><p>{t.lead}</p>{add}<p className="small">{t.orDrop}</p><button type="button" className="main" disabled={busy} onClick={() => void starter()}><Icon name="play" />{busy ? t.searching : t.starter}</button><p className="small">{t.starterNote}</p></div><canvas ref={disc} aria-hidden="true" /></section>
+  return <><canvas className="record" ref={disc} aria-hidden="true" /><section className="welcome"><div><h1>{t.tagline}</h1><p>{t.lead}</p>{add}<p className="small">{t.orDrop}</p><button type="button" className="main" disabled={busy} onClick={() => void starter()}><Icon name="play" />{busy ? t.searching : t.starter}</button><p className="small">{t.starterNote}</p></div></section></>
 }
 
 function Ask() {
