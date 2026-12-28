@@ -11,7 +11,7 @@ A music player without ads that sorts songs by how they sound. It listens to eve
 - **Your files**: MP3, M4A, FLAC, OGG, Opus and WAV, with covers, tags and `.lrc` lyrics.
 - **Free music that is legal to stream**: full songs that artists publish on Audius and, through Openverse, on Jamendo, and albums from the Internet Archive's net labels. A filter leaves out covers and remixes, by their title. Internet radio from Radio Browser, and podcasts.
 - **Twelve original songs** that come with the player, from bolero and cumbia to drum and bass.
-- Crossfade, same volume for every song, 10-band equalizer, queue, playlists, sleep timer, media keys. Installs as an app and plays your files offline.
+- Crossfade, same volume for every song, 10-band equalizer, queue, playlists, sleep timer, media keys, and in Chrome and Edge a small window that stays on top with the line being sung. Installs as an app and plays your files offline.
 
 It does not rip or stream from Spotify, YouTube or any service that does not allow it.
 

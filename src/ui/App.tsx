@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { fromFound, App as State, readLyrics, type View } from '../app'
+import { createPortal } from 'react-dom'
 import { bands } from '../audio/player'
 import { OURS, trending, VERSION } from '../sources'
 import { clock, switchLanguage, t } from '../text'
@@ -16,6 +17,7 @@ export function App() {
   const [side, setSide] = useState<'queue' | 'words' | null>(null)
   const [sound, setSound] = useState(false)
   const [drop, setDrop] = useState(false)
+  const [mini, setMini] = useState<Window | null>(null)
   const files = useRef<HTMLInputElement>(null)
   useEffect(() => { void app.start() }, [])
   useEffect(() => {
@@ -32,6 +34,20 @@ export function App() {
     return () => window.removeEventListener('keydown', key)
   }, [])
   useEffect(() => { const n = app.note; if (!n) return; const timer = setTimeout(() => { if (app.note?.id === n.id) { app.note = null; app.tell() } }, n.act ? 9000 : 5000); return () => clearTimeout(timer) }, [app.note])
+
+  const float = async () => {
+    if (mini) return mini.close()
+    const w: Window = await (window as any).documentPictureInPicture.requestWindow({ width: 360, height: 188 })
+    // The new window does not load our files, so it gets the rules themselves, with the addresses of the fonts complete.
+    for (const s of document.styleSheets) {
+      const rules = [...s.cssRules].map(r => r.cssText).join('\n')
+      w.document.head.append(Object.assign(w.document.createElement('style'), { textContent: rules.replace(/url\("(?!data:)([^"]+)"\)/g, (_, u) => `url("${new URL(u, s.href ?? location.href)}")`) }))
+    }
+    w.document.title = 'Surco'
+    w.document.documentElement.lang = document.documentElement.lang
+    w.addEventListener('pagehide', () => setMini(null))
+    setMini(w)
+  }
 
   const dropped = async (e: React.DragEvent) => {
     e.preventDefault()
@@ -60,7 +76,8 @@ export function App() {
         </div>
       </main>
       {side && <aside aria-label={side === 'queue' ? t.queue : t.lyrics}>{side === 'queue' ? <Queue onClose={() => setSide(null)} /> : <Lyrics onClose={() => setSide(null)} />}</aside>}
-      <Bar side={side} setSide={setSide} openSound={() => setSound(true)} />
+      <Bar side={side} setSide={setSide} openSound={() => setSound(true)} float={'documentPictureInPicture' in window ? () => void float() : undefined} floating={!!mini} />
+      {mini && createPortal(<Mini />, mini.document.body)}
       {sound && <Sound onClose={() => setSound(false)} />}
       {drop && <div className="dropping">{t.dropHere}</div>}
     </div>
@@ -133,7 +150,26 @@ function Time() {
   return <div className="time"><span>{clock(p.at)}</span><span className="wave"><canvas ref={el} aria-hidden="true" /><input type="range" aria-label={t.position} aria-valuetext={clock(p.at)} min={0} max={Math.max(1, total)} step={1} value={Math.min(p.at, total)} disabled={!q} onChange={e => p.seek(Number(e.target.value))} /></span><span>{clock(total)}</span></div>
 }
 
-function Bar({ side, setSide, openSound }: { side: string | null; setSide: (s: 'queue' | 'words' | null) => void; openSound: () => void }) {
+/** A small window that stays on top of the others, with the line of the song that is being sung. */
+function Mini() {
+  useClock()
+  const [q, p] = [app.current, app.player]
+  const words = q?.song?.lyrics
+  const lines = useMemo(() => (words ? readLyrics(words).filter(l => l.at !== null) : []), [words])
+  const line = lines.findLast(l => l.at! <= p.at + 0.2)?.line
+  const total = p.length || q?.seconds || 0
+  return (
+    <div className="mini">
+      {q && <Cover key={q.key} image={q.cover} peaks={q.song?.sound?.peaks} intensity={q.song?.sound?.intensity} name={q.title} size={84} />}
+      <span className="names"><b>{q?.title ?? t.empty}</b><span>{q?.artist}</span></span>
+      <div className="keys"><Button icon="prev" label={t.previous} disabled={!q} onClick={() => app.back()} /><button type="button" className="big" disabled={!q} aria-label={p.playing ? t.pause : t.play} onClick={() => p.toggle()}><Icon name={p.playing ? 'pause' : 'play'} /></button><Button icon="next" label={t.forward} disabled={!app.queue[app.at + 1] && app.repeat !== 'all'} onClick={() => app.forward()} /></div>
+      <p className="line-now">{line}</p>
+      <progress max={Math.max(1, total)} value={total ? p.at : 0} aria-label={t.position} />
+    </div>
+  )
+}
+
+function Bar({ side, setSide, openSound, float, floating }: { side: string | null; setSide: (s: 'queue' | 'words' | null) => void; openSound: () => void; float?: () => void; floating: boolean }) {
   const q = app.current
   const p = app.player
   const [volume, setVolume] = useState(1)
@@ -143,7 +179,7 @@ function Bar({ side, setSide, openSound }: { side: string | null; setSide: (s: '
     <footer className="player">
       <div className="now-playing">{q ? <><Cover key={q.key} image={q.cover} peaks={q.song?.sound?.peaks} intensity={q.song?.sound?.intensity} name={q.title} size={56} /><span className="names"><b>{q.title}</b><span>{q.artist}{app.why && <em>{app.why}</em>}</span></span>{q.song && <Button icon="heart" label={q.song.liked ? t.unlike : t.like} on={!!q.song.liked} className="like" onClick={() => app.change(q.song!, { liked: !app.byId(q.song!.id)?.liked })} />}{q.found && !app.has(q.found.id) && <Button icon="plus" label={t.save} onClick={() => void app.save([q.found!])} />}</> : <span className="names"><span>{t.empty}</span></span>}</div>
       <div className="deck"><div className="keys"><Button icon="mix" label={t.mix} disabled={!next} onClick={() => app.mix()} /><Button icon="prev" label={t.previous} disabled={!q} onClick={() => app.back()} /><button type="button" className={`big ${p.waiting ? 'waiting' : ''}`} disabled={!q} aria-label={p.playing ? t.pause : t.play} onClick={() => p.toggle()}><Icon name={p.playing ? 'pause' : 'play'} /></button><Button icon="next" label={t.forward} disabled={!next && app.repeat !== 'all'} onClick={() => app.forward()} /><span className="repeat"><Button icon="repeat" label={t.repeat[app.repeat]} on={app.repeat !== 'off'} onClick={() => app.cycle()} />{app.repeat === 'one' && <sup>1</sup>}</span></div><Time /></div>
-      <div className="extras"><Button icon="words" label={t.lyrics} on={side === 'words'} onClick={() => setSide(side === 'words' ? null : 'words')} /><Button icon="queue" label={t.queue} on={side === 'queue'} onClick={() => setSide(side === 'queue' ? null : 'queue')} /><Button icon="sliders" label={t.sound} onClick={openSound} /><label className="volume" title={t.volume}><Icon name="volume" /><input type="range" aria-label={t.volume} min={0} max={1} step={0.01} value={volume} style={{ '--v': `${volume * 100}%` } as React.CSSProperties} onChange={e => { const v = Number(e.target.value); setVolume(v); p.setVolume(v) }} onPointerUp={() => app.keepSound()} onKeyUp={() => app.keepSound()} /></label></div>
+      <div className="extras"><Button icon="words" label={t.lyrics} on={side === 'words'} onClick={() => setSide(side === 'words' ? null : 'words')} /><Button icon="queue" label={t.queue} on={side === 'queue'} onClick={() => setSide(side === 'queue' ? null : 'queue')} /><Button icon="sliders" label={t.sound} onClick={openSound} />{float && <Button icon="mini" label={t.mini} on={floating} onClick={float} />}<label className="volume" title={t.volume}><Icon name="volume" /><input type="range" aria-label={t.volume} min={0} max={1} step={0.01} value={volume} style={{ '--v': `${volume * 100}%` } as React.CSSProperties} onChange={e => { const v = Number(e.target.value); setVolume(v); p.setVolume(v) }} onPointerUp={() => app.keepSound()} onKeyUp={() => app.keepSound()} /></label></div>
     </footer>
   )
 }

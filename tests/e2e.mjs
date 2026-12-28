@@ -132,6 +132,18 @@ await step('lyrics follow the song', async () => {
   await state(() => window.app.player.seek(4))
   await page.waitForSelector('.lyrics [aria-current=true]:has-text("Second")')
 })
+await step('the small window shows the line being sung', async () => {
+  if (!(await state(() => 'documentPictureInPicture' in window))) return
+  await page.getByRole('button', { name: 'Ventana pequeña siempre visible' }).click()
+  await until(() => window.documentPictureInPicture.window?.document.querySelector('.mini .line-now')?.textContent.includes('line') && getComputedStyle(window.documentPictureInPicture.window.document.querySelector('.mini')).display === 'grid')
+  const mini = await state(() => { const w = window.documentPictureInPicture.window; return { title: w.document.querySelector('.names b').textContent, back: w.getComputedStyle(w.document.querySelector('.mini')).backgroundColor, html: w.document.body.innerHTML } })
+  assert.equal(mini.title, 'Marea')
+  assert.equal(await state(() => [...window.documentPictureInPicture.window.document.querySelectorAll('.mini button')].filter(b => b.offsetWidth > 20).length), 3)
+  assert.equal(mini.back, 'rgb(26, 15, 28)')
+  if (shots) { const view = await context.newPage(); await view.setViewportSize({ width: 360, height: 188 }); await view.setContent(await state(() => [...document.querySelectorAll('style, link[rel=stylesheet]')].map(e => e.tagName === 'LINK' ? `<link rel=stylesheet href="${e.href}">` : e.outerHTML).join('')) + mini.html); await view.waitForTimeout(500); await view.screenshot({ path: `${shots}/mini.png` }); await view.close() }
+  await page.getByRole('button', { name: 'Ventana pequeña siempre visible' }).click()
+  await until(() => !window.documentPictureInPicture.window)
+})
 await step('equalizer', async () => {
   await page.getByRole('button', { name: 'Sonido' }).click()
   await page.getByRole('button', { name: 'Graves' }).click()
