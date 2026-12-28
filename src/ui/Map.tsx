@@ -156,7 +156,7 @@ export function MapView({ app }: { app: App }) {
   return (
     <section className={`map mode-${mode}`} aria-label={t.views.map}>
       <canvas ref={canvas} role="img" aria-label={t.count(songs.length, '')} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { fingers.current.clear(); drag.current = null; line.current = [] }} onPointerLeave={() => setOver(null)} />
-      {over && !drag.current && <div className="tip" style={{ left: over.x, top: over.y }}><b>{over.song.title}</b>{over.song.artist}<small>{over.song.sound!.bpm} bpm</small></div>}
+      {over && !drag.current && <div className="tip" style={{ left: over.x, top: over.y - size() * (over.song.id === (app.current?.song?.id) ? 2.3 : 1.35) }}><b>{over.song.title}</b>{over.song.artist}<small>{over.song.sound!.bpm} bpm</small></div>}
       <div className="map-tools">
         <button type="button" aria-pressed={mode === 'draw'} onClick={() => pick('draw')}><Icon name="pen" />{t.draw}</button>
         <button type="button" aria-pressed={mode === 'travel'} onClick={() => pick('travel')}><Icon name="way" />{t.travel}</button>
