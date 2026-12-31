@@ -216,7 +216,8 @@ export class App {
     const now = { ...(this.byId(song.id) ?? song), ...patch }
     this.songs = this.songs.map(s => (s.id === song.id ? now : s))
     this.queue = this.queue.map(q => (q.song?.id === song.id ? { ...q, song: now, title: now.title, artist: now.artist, cover: now.cover } : q))
-    void put('songs', now)
+    // It may have been removed while it was being listened to.
+    if (this.has(song.id)) void put('songs', now)
     this.tell()
   }
 
