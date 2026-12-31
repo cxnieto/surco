@@ -122,7 +122,7 @@ await step('new files in a known folder', async () => {
   await page.locator('.player').getByRole('button', { name: 'Reproducir', exact: true }).click()
   await until(at => window.app.player.playing && window.app.player.at >= at - 1, spot)
   // What is removed stays out the next time.
-  await state(async () => { const a = window.app; a.player.pause(); await a.remove(a.songs.at(-1)); await new Promise(r => setTimeout(r, 300)); a.note = null })
+  await state(async () => { const a = window.app; a.player.pause(); const s = a.songs.at(-1); await a.remove(s); a.change(s, { plays: 1 }); await new Promise(r => setTimeout(r, 300)); a.note = null })
   await page.reload()
   await until(() => window.app.ready)
   await page.waitForTimeout(800)
