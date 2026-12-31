@@ -18,6 +18,8 @@ export class Player {
   /** Streams that do not allow processing play as they come, without equalizer. */
   private plain = this.element(false)
   private usingPlain = false
+  /** Where the song will begin when nothing has been loaded yet. */
+  held = 0
   level = 1
   fade = 4
   even = true
@@ -59,7 +61,8 @@ export class Player {
   private get now(): HTMLAudioElement | undefined { return this.usingPlain ? this.plain : this.decks[this.turn]?.audio }
   get playing() { return !!this.now && !this.now.paused }
   get waiting() { return !!this.now && !this.now.paused && this.now.readyState < 3 }
-  get at() { return this.now?.currentTime ?? 0 }
+  get loaded() { return !!this.now?.src }
+  get at() { return this.loaded ? this.now!.currentTime : this.held }
   get length() { const d = this.now?.duration ?? 0; return Number.isFinite(d) ? d : 0 }
 
   private loudness(i: Item) { return this.even ? Math.min(2.5, 10 ** (Math.max(-12, Math.min(8, i.gain)) / 20)) : 1 }
@@ -74,7 +77,7 @@ export class Player {
     for (const d of this.decks) d.audio.pause()
     this.plain.pause()
     this.usingPlain = !!item.live
-    if (item.live) { this.plain.src = item.url; this.plain.volume = this.level }
+    if (item.live) this.plain.src = item.url
     else {
       const d = this.decks[this.turn]
       d.item = item
@@ -91,7 +94,7 @@ export class Player {
   private failed(audio: HTMLAudioElement) {
     const item = this.decks[this.turn]?.item
     // Some servers let their audio be heard but not processed: a second try without processing.
-    if (audio !== this.plain && item && /^https:/.test(item.url)) { this.usingPlain = true; this.plain.src = item.url; this.plain.volume = this.level; void this.start(); return }
+    if (audio !== this.plain && item && /^https:/.test(item.url)) { this.usingPlain = true; this.plain.src = item.url; this.plain.currentTime = audio.currentTime; void this.start(); return }
     this.onError(audio.error?.message ?? '')
   }
 
@@ -99,9 +102,11 @@ export class Player {
   prepare(item: Item | null) {
     if (this.usingPlain || !this.context) return
     this.next = item
-    const d = this.decks[1 - this.turn]
-    if (item && !item.live && !this.fading) { d.item = item; if (d.audio.src !== item.url) d.audio.src = item.url; d.audio.currentTime = item.start }
+    // While a song goes out, its deck is taken: the next one is loaded when it ends.
+    if (item && !item.live && !this.fading) this.load(this.decks[1 - this.turn], item)
   }
+
+  private load(d: Deck, item: Item) { d.item = item; if (d.audio.src !== item.url) d.audio.src = item.url; d.audio.currentTime = item.start }
 
   private tick() {
     this.onTime()
@@ -116,6 +121,8 @@ export class Player {
   private cross(seconds: number) {
     const [out, into] = [this.decks[this.turn], this.decks[1 - this.turn]]
     const item = this.next!
+    clearTimeout(this.fading)
+    if (into.item !== item) this.load(into, item)
     const t = this.context!.currentTime
     const curve = (up: boolean, top: number) => Float32Array.from({ length: 32 }, (_, i) => top * (up ? Math.sin((i / 31) * (Math.PI / 2)) : Math.cos((i / 31) * (Math.PI / 2))))
     out.volume!.gain.cancelScheduledValues(t)
@@ -125,15 +132,15 @@ export class Player {
     this.next = null
     this.turn = 1 - this.turn
     void into.audio.play().catch(e => this.onError((e as Error).message))
-    this.fading = window.setTimeout(() => { out.audio.pause(); this.fading = 0; this.onState() }, seconds * 1000 + 60)
+    this.fading = window.setTimeout(() => { out.audio.pause(); this.fading = 0; this.prepare(this.next); this.onState() }, seconds * 1000 + 60)
     this.onMoved()
   }
 
   private finish() { if (this.next && !this.next.live && !this.usingPlain) this.cross(0.03); else this.onEnd() }
 
-  toggle() { if (!this.now?.src) return; if (this.now.paused) { void this.context?.resume(); void this.start() } else { this.now.pause(); for (const d of this.decks) d.audio.pause() } }
+  toggle() { if (!this.now || !this.loaded) return; if (this.now.paused) { void this.context?.resume(); void this.start() } else { this.now.pause(); for (const d of this.decks) d.audio.pause() } }
   pause() { if (this.playing) this.toggle() }
-  seek(t: number) { if (this.now && this.length) { this.now.currentTime = Math.max(0, Math.min(this.length - 0.1, t)); this.onTime() } }
+  seek(t: number) { if (!this.loaded) { this.held = Math.max(0, t); this.onTime() } else if (this.now && this.length) { this.now.currentTime = Math.max(0, Math.min(this.length - 0.1, t)); this.onTime() } }
   /** The ear hears in proportions, so the control is squared. */
   setVolume(v: number) { this.level = v; if (this.master) this.master.gain.value = v * v; this.plain.volume = v * v }
   setGain(i: number, db: number) { this.gains[i] = db; if (this.eq[i]) this.eq[i].gain.value = db }

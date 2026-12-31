@@ -82,6 +82,52 @@ await step('one song goes into the next', async () => {
   const heard = await state(async () => { const b = new Uint8Array(1024); await new Promise(r => setTimeout(r, 300)); window.app.player.read(b); return b.reduce((a, x) => a + x, 0) })
   assert.ok(heard > 100, 'there is sound')
 })
+await step('the third song is really the third', async () => {
+  // Each deck must hold the song that the page shows, also after the decks have taken a turn each.
+  await page.waitForTimeout(2300)
+  const next = await state(() => window.app.queue[2])
+  await state(() => window.app.player.seek(11.2))
+  await until(k => window.app.current.key === k, next.key)
+  assert.equal(await state(() => window.app.player.now.src), await state(id => window.app.urls.get(id), next.song.id))
+  await state(() => { window.app.player.fade = 4 })
+})
+await step('media keys do what they say', async () => {
+  const was = await state(async () => { const p = window.app.player; p.pause(); p.pause(); const off = p.playing; window.app.toggle(); return off })
+  assert.equal(was, false)
+  await until(() => window.app.player.playing)
+})
+await step('a song that cannot be read does not stop the rest', async () => {
+  await state(() => { const a = window.app, q = a.queue.slice(0, 3).map((t, i) => ({ ...t, key: `x${i}` })); q[0] = { ...q[0], song: { ...q[0].song, id: 'lost|1' }, title: 'Perdida' }; void a.play(q) })
+  await until(() => window.app.current.key === 'x1' && window.app.player.playing)
+  assert.match(await page.locator('.note').last().textContent(), /Perdida/)
+})
+await step('new files in a known folder', async () => {
+  const bytes = [...readFileSync(`${music}/03.mp3`)]
+  await state(async bytes => {
+    const root = await navigator.storage.getDirectory(), dir = await root.getDirectoryHandle('music', { create: true })
+    const f = await (await dir.getFileHandle('Alguien - Nueva.mp3', { create: true })).createWritable()
+    await f.write(new Uint8Array([...bytes, 0])); await f.close()
+    const db = await new Promise(ok => { indexedDB.open('surco', 1).onsuccess = e => ok(e.target.result) })
+    await new Promise(ok => { const tx = db.transaction('settings', 'readwrite'); tx.objectStore('settings').put([dir], 'folders'); tx.oncomplete = ok })
+    db.close()
+  }, bytes)
+  const [title, spot] = await state(async () => { const a = window.app; a.player.pause(); a.player.seek(5); await new Promise(r => setTimeout(r, 600)); return [a.current.title, a.player.at] })
+  await page.reload()
+  await until(() => window.app.songs.length === 13)
+  // The queue waits where it was, without playing by itself.
+  assert.equal(await state(() => window.app.current.title), title)
+  assert.ok(Math.abs(await state(() => window.app.player.at) - spot) < 1.1)
+  assert.equal(await state(() => window.app.player.playing), false)
+  if (shots) await page.screenshot({ path: `${shots}/back.png` })
+  await page.locator('.player').getByRole('button', { name: 'Reproducir', exact: true }).click()
+  await until(at => window.app.player.playing && window.app.player.at >= at - 1, spot)
+  // What is removed stays out the next time.
+  await state(async () => { const a = window.app; a.player.pause(); await a.remove(a.songs.at(-1)); await new Promise(r => setTimeout(r, 300)); a.note = null })
+  await page.reload()
+  await until(() => window.app.ready)
+  await page.waitForTimeout(800)
+  assert.equal(await state(() => window.app.songs.length), 12)
+})
 await step('draw a playlist', async () => {
   await page.getByRole('button', { name: 'Dibujar una lista' }).click()
   const c = await page.locator('.map canvas').boundingBox()

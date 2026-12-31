@@ -47,69 +47,132 @@ export class App {
   subscribe = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f) } }
   snapshot = () => this.version
   onClock = (f: () => void) => { this.clocks.add(f); return () => { this.clocks.delete(f) } }
-  tell = () => { this.version++; for (const f of this.listeners) f() }
+  tell = () => { this.version++; this.keepQueue(); for (const f of this.listeners) f() }
   say(text: string, bad = false, act?: { label: string; do: () => void }) { this.note = { text, bad, act, id: Date.now() }; this.tell() }
   get current() { return this.queue[this.at] }
   byId = (id: string) => this.songs.find(s => s.id === id)
 
   async start() {
     const p = this.player
-    p.onTime = () => { for (const f of this.clocks) f(); this.count(); this.keepPlace() }
+    p.onTime = () => { for (const f of this.clocks) f(); if (p.playing && p.at > 0) this.stumbles = 0; this.count(); this.keepPlace() }
     p.onState = () => { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = p.playing ? 'playing' : 'paused'; this.tell() }
     p.onMoved = () => { if (this.repeat !== 'one') this.at = this.after(); this.announce(); void this.prepare(); this.tell() }
     p.onEnd = () => { const n = this.repeat === 'one' ? this.at : this.after(); if (n >= 0 && !this.current?.station) void this.jump(n); else this.tell() }
-    p.onError = () => { const c = this.current; if (!c) return; this.say(t.cannotPlay(c.title), true); if (c.song && !c.song.broken) { this.change(c.song, { broken: true }) } }
+    p.onError = () => { const c = this.current; if (!c) return; if (c.song?.source.kind === 'file' && !c.song.broken) this.change(c.song, { broken: true }); this.stumble(c) }
     const media = navigator.mediaSession
-    if (media) for (const [a, f] of [['play', () => p.toggle()], ['pause', () => p.toggle()], ['nexttrack', () => this.forward()], ['previoustrack', () => this.back()], ['seekto', (d: MediaSessionActionDetails) => p.seek(d.seekTime ?? 0)]] as const) try { media.setActionHandler(a, f as MediaSessionActionHandler) } catch { /* not supported */ }
+    if (media) for (const [a, f] of [['play', () => { if (!p.playing) this.toggle() }], ['pause', () => p.pause()], ['nexttrack', () => this.forward()], ['previoustrack', () => this.back()], ['seekforward', (d: MediaSessionActionDetails) => p.seek(p.at + (d.seekOffset ?? 10))], ['seekbackward', (d: MediaSessionActionDetails) => p.seek(p.at - (d.seekOffset ?? 10))], ['seekto', (d: MediaSessionActionDetails) => p.seek(d.seekTime ?? 0)]] as const) try { media.setActionHandler(a, f as MediaSessionActionHandler) } catch { /* not supported */ }
     try {
       const [songs, lists, sound] = await Promise.all([all<Song>('songs'), all<List>('lists'), setting<{ gains: number[]; fade: number; even: boolean; level: number }>('sound')])
-      this.songs = songs
+      // A song from the internet that failed once may have been offline that day.
+      this.songs = songs.map(s => (s.broken && s.source.kind === 'link' ? { ...s, broken: false } : s))
       this.lists = lists
       if (sound) { sound.gains.forEach((g, i) => p.setGain(i, g)); p.fade = sound.fade; p.even = sound.even; p.setVolume(sound.level) }
       for (const s of songs) if (s.source.kind === 'file' && s.source.handle && (await (s.source.handle as any).queryPermission?.({ mode: 'read' })) === 'prompt') { this.locked = true; break }
+      await this.comeBack()
     } catch (e) { console.error(e) }
     this.ready = true
-    window.addEventListener('pagehide', () => { for (const id of this.gone) void forget(`file ${id}`) })
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') this.keepSpot() })
+    window.addEventListener('pagehide', () => { this.keepSpot(); for (const id of this.gone) void forget(`file ${id}`) })
     this.tell()
     void this.listen()
+    if (!this.locked) void this.look()
+  }
+
+  /** What was in the queue the last time, waiting where it stopped. */
+  private async comeBack() {
+    const was = await setting<{ queue: (Omit<Track, 'key' | 'song'> & { id?: string })[]; at: number; why: string; repeat: App['repeat'] }>('queue')
+    if (!was || this.queue.length) return
+    const kept = was.queue.map(({ id, ...q }) => (id ? this.byId(id) : q))
+    const now = kept[was.at]
+    const list = kept.filter(q => !!q)
+    this.queue = list.map(q => ('source' in q ? fromSong(q) : { ...(q as Track), key: `t${keys++}` }))
+    this.at = this.queue.length ? Math.max(0, now ? list.indexOf(now) : 0) : -1
+    this.why = was.why
+    this.repeat = was.repeat
+    if (now) try { this.player.held = Number(localStorage.getItem('spot')) || 0 } catch { /* begins at the start */ }
+  }
+  private keepSpot() { try { localStorage.setItem('spot', String(Math.floor(this.player.at))) } catch { /* full */ } }
+  private written: unknown[] = []
+  private writer = 0
+  /** Writes the queue down after it changes, once it has been still for a moment. */
+  private keepQueue() {
+    const now = [this.queue, this.at, this.repeat]
+    if (!this.ready || now.every((x, i) => x === this.written[i])) return
+    this.written = now
+    clearTimeout(this.writer)
+    this.writer = window.setTimeout(() => void remember('queue', { queue: this.queue.map(({ key: _, song, ...q }) => (song ? { id: song.id } : q)), at: this.at, why: this.why, repeat: this.repeat }).catch(console.error), 400)
+  }
+
+  toggle() { if (this.player.loaded || !this.current) this.player.toggle(); else void this.jump(this.at, this.player.held) }
+
+  private stumbles = 0
+  /** Says that a song cannot be played and goes on, but not through a whole list that fails. */
+  private stumble(q: Track) {
+    this.say(t.cannotPlay(q.title), true)
+    const n = this.after()
+    if (!q.station && n >= 0 && n !== this.at && ++this.stumbles < 4) void this.jump(n)
   }
 
   keepSound() { const { gains, fade, even, level } = this.player; void remember('sound', { gains, fade, even, level }); this.tell() }
 
   async unlock() {
-    const folder = await setting<FileSystemDirectoryHandle>('folder')
-    const first = folder ?? (this.songs.find(s => s.source.kind === 'file' && s.source.handle)?.source as { handle: FileSystemFileHandle } | undefined)?.handle
+    const folders = await this.folders()
+    for (const f of folders.slice(1)) await (f as any).requestPermission?.({ mode: 'read' })
+    const first = folders[0] ?? (this.songs.find(s => s.source.kind === 'file' && s.source.handle)?.source as { handle: FileSystemFileHandle } | undefined)?.handle
     this.locked = (await (first as any)?.requestPermission?.({ mode: 'read' })) !== 'granted'
     this.tell()
     void this.listen()
+    void this.look()
   }
 
   // Adding music
+
+  private async folders() {
+    const one = await setting<FileSystemDirectoryHandle>('folder')
+    return (await setting<FileSystemDirectoryHandle[]>('folders')) ?? (one ? [one] : [])
+  }
+
+  /** Picks up what was put in the folders since the last time. */
+  private async look() {
+    try {
+      const open: FileSystemDirectoryHandle[] = []
+      for (const f of await this.folders()) if ((await (f as any).queryPermission?.({ mode: 'read' }) ?? 'granted') === 'granted') open.push(f)
+      if (open.length) await this.addHandles(open, true)
+    } catch (e) { console.warn(e) }
+  }
 
   async addFolder() {
     const pick = (window as any).showDirectoryPicker as undefined | ((o: object) => Promise<FileSystemDirectoryHandle>)
     if (!pick) return false
     let folder: FileSystemDirectoryHandle
     try { folder = await pick({ id: 'music', startIn: 'music' }) } catch { return true }
-    await remember('folder', folder)
+    const known = await this.folders()
+    if (!(await Promise.all(known.map(f => f.isSameEntry(folder)))).includes(true)) await remember('folders', [...known, folder])
     await this.addHandles([folder])
     return true
   }
 
-  async addHandles(list: FileSystemHandle[]) {
+  async addHandles(list: FileSystemHandle[], quiet = false) {
     const files: { file: File; handle: FileSystemFileHandle }[] = []
     const walk = async (h: FileSystemHandle, deep: number): Promise<void> => {
-      if (h.kind === 'file') { files.push({ file: await (h as FileSystemFileHandle).getFile(), handle: h as FileSystemFileHandle }); return }
+      if (h.kind === 'file') { if (!quiet || AUDIO.test(h.name) || /\.lrc$/i.test(h.name)) files.push({ file: await (h as FileSystemFileHandle).getFile(), handle: h as FileSystemFileHandle }); return }
       if (deep < 8) for await (const c of (h as any).values()) await walk(c, deep + 1)
     }
-    for (const h of list) await walk(h, 0)
-    await this.addFiles(files)
+    // One folder that is no longer there does not stop the others.
+    for (const h of list) await walk(h, 0).catch(e => { if (!quiet) throw e; console.warn(h.name, e) })
+    await this.addFiles(files, quiet)
   }
 
-  async addFiles(list: { file: File; handle?: FileSystemFileHandle }[]) {
+  /** `quiet` is for what the app finds by itself: it leaves out what was removed and says nothing when there is nothing new. */
+  async addFiles(list: { file: File; handle?: FileSystemFileHandle }[], quiet = false) {
+    const removed = new Set(await setting<string[]>('removed'))
+    if (quiet) {
+      list = list.filter(f => !removed.has(`${f.file.name}|${f.file.size}`))
+      if (!list.some(f => AUDIO.test(f.file.name) && !this.has(`${f.file.name}|${f.file.size}`))) return
+    } else if (list.some(f => removed.delete(`${f.file.name}|${f.file.size}`))) await remember('removed', [...removed])
     const audio = list.filter(f => AUDIO.test(f.file.name))
     const words = new Map(list.filter(f => /\.lrc$/i.test(f.file.name)).map(f => [f.file.name.replace(/\.lrc$/i, '').toLowerCase(), f.file]))
-    for (const s of this.songs) { const file = s.source.kind === 'file' ? words.get(s.id.split('|')[0].replace(AUDIO, '').toLowerCase()) : undefined; if (file) this.change(s, { lyrics: await file.text() }) }
+    if (!quiet) for (const s of this.songs) { const file = s.source.kind === 'file' ? words.get(s.id.split('|')[0].replace(AUDIO, '').toLowerCase()) : undefined; if (file) this.change(s, { lyrics: await file.text() }) }
     if (!audio.length) return words.size ? undefined : this.say(t.noAudio, true)
     const known = new Set(this.songs.map(s => s.id))
     const fresh: Song[] = []
@@ -131,7 +194,7 @@ export class App {
       })
       if (fresh.length % 20 === 0) { this.heard = [fresh.length, audio.length]; this.tell() }
     }
-    if (!fresh.length) return this.say(t.already)
+    if (!fresh.length) return quiet ? undefined : this.say(t.already)
     await this.keep(fresh)
   }
 
@@ -165,22 +228,28 @@ export class App {
     this.lists = lists.map(l => ({ ...l, songs: l.songs.filter(x => x !== song.id) }))
     await drop('songs', song.id)
     this.gone.push(song.id)
+    const away = async (yes: boolean) => { const ids = (await setting<string[]>('removed') ?? []).filter(x => x !== song.id); await remember('removed', yes ? [...ids, song.id] : ids) }
+    if (song.source.kind === 'file') await away(true)
     await put('lists', ...this.lists)
-    this.say(t.removed, false, { label: t.undo, do: () => { this.gone = this.gone.filter(x => x !== song.id); this.songs = [...this.songs, song]; this.lists = lists; void put('songs', song); void put('lists', ...lists); this.note = null; this.tell() } })
+    this.say(t.removed, false, { label: t.undo, do: () => { this.gone = this.gone.filter(x => x !== song.id); void away(false); this.songs = [...this.songs, song]; this.lists = lists; void put('songs', song); void put('lists', ...lists); this.note = null; this.tell() } })
   }
 
   /** Listens to every song that is not on the map yet, one after another. */
   async listen() {
     if (this.busy) return
     this.busy = true
-    const todo = () => this.songs.filter(s => !s.sound && !s.broken && !(this.locked && s.source.kind === 'file' && s.source.handle))
+    // What cannot be read now, for lack of internet or a disk that is not connected, is tried again the next time.
+    const later = new Set<string>()
+    const todo = () => this.songs.filter(s => !s.sound && !s.broken && !later.has(s.id) && !(this.locked && s.source.kind === 'file' && s.source.handle))
     let count = 0
     const total = () => count + todo().length
     for (let s = todo()[0]; s; s = todo()[0]) {
       this.heard = [count + 1, total()]
       this.tell()
-      try {
-        const { seconds, ...sound } = await measure(await this.bytes(s), s.source.kind === 'link' ? s.seconds : undefined)
+      const bytes = await this.bytes(s).catch(e => { console.warn(s.title, e) })
+      if (!bytes) later.add(s.id)
+      else try {
+        const { seconds, ...sound } = await measure(bytes, s.source.kind === 'link' ? s.seconds : undefined)
         this.change(s, { sound, seconds: seconds || s.seconds })
       } catch (e) { console.warn(s.title, e); this.change(s, { broken: true }) }
       count++
@@ -231,10 +300,13 @@ export class App {
     const s = q.song
     const source = (s ?? q.found!).source
     let url = source.kind === 'link' ? source.url : this.urls.get(s!.id)
-    if (!url && source.kind === 'file') {
-      url = URL.createObjectURL(await this.file(s!))
+    if (source.kind === 'file') {
+      url ??= URL.createObjectURL(await this.file(s!))
+      // The ones used last go to the end, so the oldest is the first.
+      this.urls.delete(s!.id)
       this.urls.set(s!.id, url)
-      if (this.urls.size > 12) { const [id, old] = this.urls.entries().next().value!; if (id !== s!.id && id !== this.current?.song?.id) { URL.revokeObjectURL(old); this.urls.delete(id) } }
+      const old = this.urls.size > 12 && [...this.urls.keys()].find(id => id !== this.current?.song?.id)
+      if (old) { URL.revokeObjectURL(this.urls.get(old)!); this.urls.delete(old) }
     }
     return { url: url!, gain: Player.gainFor(s?.sound?.loudness), start: s?.sound?.start ?? 0, end: s?.sound?.end ?? 0 }
   }
@@ -247,13 +319,21 @@ export class App {
     await this.jump(at)
   }
 
-  async jump(i: number) {
+  async jump(i: number, from?: number) {
     this.at = i
+    this.player.held = from ?? 0
     const q = this.current
     if (!q) return
     this.tell()
-    try { await this.player.play(await this.item(q)); this.announce(); await this.prepare() } catch (e) {
-      if ((e as Error).name === 'NotAllowedError') { this.locked = true; this.tell() } else this.say(t.cannotPlay(q.title), true)
+    try {
+      const item = await this.item(q)
+      // Another song was chosen while this one was being opened.
+      if (this.current?.key !== q.key) return
+      await this.player.play(item, from || undefined)
+      this.announce()
+      await this.prepare()
+    } catch (e) {
+      if ((e as Error).name === 'NotAllowedError') { this.locked = true; this.tell() } else this.stumble(q)
     }
   }
 
@@ -296,10 +376,14 @@ export class App {
     try { localStorage.setItem(`place ${e.id}`, String(this.player.length - this.player.at < 30 ? 0 : Math.floor(this.player.at))) } catch { /* full */ }
   }
 
+  private art = ''
   private announce() {
     const q = this.current
     if (!q || !('mediaSession' in navigator)) return
-    navigator.mediaSession.metadata = new MediaMetadata({ title: q.title, artist: q.artist, album: q.song?.album ?? '', artwork: typeof q.cover === 'string' && q.cover ? [{ src: q.cover }] : [] })
+    if (this.art) URL.revokeObjectURL(this.art)
+    this.art = q.cover instanceof Blob ? URL.createObjectURL(q.cover) : ''
+    const src = this.art || (q.cover as string | undefined)
+    navigator.mediaSession.metadata = new MediaMetadata({ title: q.title, artist: q.artist, album: q.song?.album ?? '', artwork: src ? [{ src }] : [] })
     document.title = `${q.title}${q.artist ? `, ${q.artist}` : ''}`
   }
 

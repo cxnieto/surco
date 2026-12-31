@@ -23,7 +23,7 @@ export function App() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.target as Element).closest('input, textarea, select, dialog') || e.ctrlKey || e.metaKey || e.altKey) return
-      if (e.key === ' ' && !(e.target as Element).closest('button')) { e.preventDefault(); app.player.toggle() }
+      if (e.key === ' ' && !(e.target as Element).closest('button')) { e.preventDefault(); app.toggle() }
       if (e.key === 'ArrowRight') app.player.seek(app.player.at + 10)
       if (e.key === 'ArrowLeft') app.player.seek(app.player.at - 10)
       if (e.key === 'n') app.forward()
@@ -162,7 +162,7 @@ function Mini() {
     <div className="mini">
       {q && <Cover key={q.key} image={q.cover} peaks={q.song?.sound?.peaks} intensity={q.song?.sound?.intensity} name={q.title} size={84} />}
       <span className="names"><b>{q?.title ?? t.empty}</b><span>{q?.artist}</span></span>
-      <div className="keys"><Button icon="prev" label={t.previous} disabled={!q} onClick={() => app.back()} /><button type="button" className="big" disabled={!q} aria-label={p.playing ? t.pause : t.play} onClick={() => p.toggle()}><Icon name={p.playing ? 'pause' : 'play'} /></button><Button icon="next" label={t.forward} disabled={!app.queue[app.at + 1] && app.repeat !== 'all'} onClick={() => app.forward()} /></div>
+      <div className="keys"><Button icon="prev" label={t.previous} disabled={!q} onClick={() => app.back()} /><button type="button" className="big" disabled={!q} aria-label={p.playing ? t.pause : t.play} onClick={() => app.toggle()}><Icon name={p.playing ? 'pause' : 'play'} /></button><Button icon="next" label={t.forward} disabled={!app.queue[app.at + 1] && app.repeat !== 'all'} onClick={() => app.forward()} /></div>
       <p className="line-now">{line}</p>
       <progress max={Math.max(1, total)} value={total ? p.at : 0} aria-label={t.position} />
     </div>
@@ -178,7 +178,7 @@ function Bar({ side, setSide, openSound, float, floating }: { side: string | nul
   return (
     <footer className="player">
       <div className="now-playing">{q ? <><Cover key={q.key} image={q.cover} peaks={q.song?.sound?.peaks} intensity={q.song?.sound?.intensity} name={q.title} size={56} /><span className="names"><b>{q.title}</b><span>{q.artist}{app.why && <em>{app.why}</em>}</span></span>{q.song && <Button icon="heart" label={q.song.liked ? t.unlike : t.like} on={!!q.song.liked} className="like" onClick={() => app.change(q.song!, { liked: !app.byId(q.song!.id)?.liked })} />}{q.found && !app.has(q.found.id) && <Button icon="plus" label={t.save} onClick={() => void app.save([q.found!])} />}</> : <span className="names"><span>{t.empty}</span></span>}</div>
-      <div className="deck"><div className="keys"><Button icon="mix" label={t.mix} disabled={!next} onClick={() => app.mix()} /><Button icon="prev" label={t.previous} disabled={!q} onClick={() => app.back()} /><button type="button" className={`big ${p.waiting ? 'waiting' : ''}`} disabled={!q} aria-label={p.playing ? t.pause : t.play} onClick={() => p.toggle()}><Icon name={p.playing ? 'pause' : 'play'} /></button><Button icon="next" label={t.forward} disabled={!next && app.repeat !== 'all'} onClick={() => app.forward()} /><span className="repeat"><Button icon="repeat" label={t.repeat[app.repeat]} on={app.repeat !== 'off'} onClick={() => app.cycle()} />{app.repeat === 'one' && <sup>1</sup>}</span></div><Time /></div>
+      <div className="deck"><div className="keys"><Button icon="mix" label={t.mix} disabled={!next} onClick={() => app.mix()} /><Button icon="prev" label={t.previous} disabled={!q} onClick={() => app.back()} /><button type="button" className={`big ${p.waiting ? 'waiting' : ''}`} disabled={!q} aria-label={p.playing ? t.pause : t.play} onClick={() => app.toggle()}><Icon name={p.playing ? 'pause' : 'play'} /></button><Button icon="next" label={t.forward} disabled={!next && app.repeat !== 'all'} onClick={() => app.forward()} /><span className="repeat"><Button icon="repeat" label={t.repeat[app.repeat]} on={app.repeat !== 'off'} onClick={() => app.cycle()} />{app.repeat === 'one' && <sup>1</sup>}</span></div><Time /></div>
       <div className="extras"><Button icon="words" label={t.lyrics} on={side === 'words'} onClick={() => setSide(side === 'words' ? null : 'words')} /><Button icon="queue" label={t.queue} on={side === 'queue'} onClick={() => setSide(side === 'queue' ? null : 'queue')} /><Button icon="sliders" label={t.sound} onClick={openSound} />{float && <Button icon="mini" label={t.mini} on={floating} onClick={float} />}<label className="volume" title={t.volume}><Icon name="volume" /><input type="range" aria-label={t.volume} min={0} max={1} step={0.01} value={volume} style={{ '--v': `${volume * 100}%` } as React.CSSProperties} onChange={e => { const v = Number(e.target.value); setVolume(v); p.setVolume(v) }} onPointerUp={() => app.keepSound()} onKeyUp={() => app.keepSound()} /></label></div>
     </footer>
   )
